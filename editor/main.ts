@@ -1,13 +1,13 @@
 // The Git Graph tab. Orca opens it on the sentinel file, which names the workspace to show; the
 // worker runs git and this frame lays the history out and draws it.
 
-import type { Commit, Ref } from '../src/core/gitlog'
 import { layoutGraph } from '../src/core/layout'
-import type { CommitResult, Head, HistoryResult } from '../src/protocol'
+import type { CommitResult } from '../src/protocol'
 import { labelsByHash } from '../src/view/labels'
 import { decodeSentinel } from '../src/view/sentinel'
 import { detailsContent, type DetailsActions } from './details'
-import { renderRows } from './render'
+import { fetchPages, type Loaded } from './history'
+import { renderRows, showSelection } from './render'
 import { STYLE } from './style'
 
 const PAGE_SIZE = 300
@@ -16,23 +16,14 @@ const REQUEST_TIMEOUT_MS = 60_000
 const WAIT_MS = 100_000
 const RETRY_UNAVAILABLE_MS = 30_000
 const MAX_BACKOFF_MS = 60_000
-
-interface Loaded {
-  readonly repoPath: string
-  readonly head: Head
-  readonly refs: readonly Ref[]
-  readonly commits: readonly Commit[]
-  /** Commits the worker has returned so far: the next page's `skip`. */
-  readonly fetched: number
-  readonly hasMore: boolean
-}
+const MAX_RESTARTS = 3
 
 let workspaceId: string | null = null
 let loaded: Loaded | null = null
 let selected: string | null = null
 let busy = false
-let pendingReset = false
-/** Commits never change, so details stay valid for as long as the tab is open. */
+let pendingRefresh = false
+/** Commits never change, so details stay valid while the tab is open; failures are retried. */
 const detailsCache = new Map<string, CommitResult | 'loading'>()
 
 const style = document.createElement('style')
@@ -51,11 +42,11 @@ const status = document.createElement('p')
 status.className = 'status'
 
 const table = document.createElement('table')
-const head = table.createTHead().insertRow()
+const headerRow = table.createTHead().insertRow()
 for (const name of ['Graph', 'Description', 'Date', 'Author', 'Commit']) {
   const th = document.createElement('th')
   th.textContent = name
-  head.append(th)
+  headerRow.append(th)
 }
 const body = table.createTBody()
 
@@ -76,51 +67,40 @@ const dateFormat = new Intl.DateTimeFormat(orca.locale, {
   minute: '2-digit'
 })
 const formatDate = (seconds: number): string => dateFormat.format(new Date(seconds * 1000))
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 function showStatus(text: string): void {
   status.textContent = text
   status.hidden = text === ''
 }
 
-function render(): void {
-  if (!loaded) return
-  title.textContent = `${loaded.repoPath}${loaded.head.branch ? ` · ${loaded.head.branch}` : ''}`
-  renderRows(body, {
-    commits: loaded.commits,
-    graph: layoutGraph(loaded.commits),
-    labels: labelsByHash(loaded.refs, loaded.head),
-    headHash: loaded.head.hash,
-    selected,
-    formatDate,
-    details: (hash) => detailsContent(detailsCache.get(hash) ?? 'loading', detailsActions)
-  })
-  more.hidden = !loaded.hasMore
+// ---- selection and details ----
+
+function renderSelection(scroll: boolean): void {
+  const details = selected === null ? null : detailsContent(detailsCache.get(selected) ?? 'loading', detailsActions)
+  const row = showSelection(body, selected, details)
+  if (scroll) row?.scrollIntoView({ block: 'nearest' })
 }
 
 async function fetchDetails(hash: string): Promise<void> {
-  if (workspaceId === null || detailsCache.has(hash)) return
+  if (workspaceId === null) return
+  const cached = detailsCache.get(hash)
+  if (cached === 'loading' || cached?.kind === 'details') return
   detailsCache.set(hash, 'loading')
   try {
-    const result = await orca.plugin.request(
-      'commit.details',
-      { workspaceId, hash },
-      { timeoutMs: REQUEST_TIMEOUT_MS }
-    )
+    const result = await orca.plugin.request('commit.details', { workspaceId, hash }, { timeoutMs: REQUEST_TIMEOUT_MS })
     detailsCache.set(hash, result)
   } catch (error) {
-    // Not cached as a result, so selecting the commit again retries.
-    detailsCache.delete(hash)
-    showStatus(`Could not load commit details: ${error instanceof Error ? error.message : String(error)}`)
+    detailsCache.set(hash, { kind: 'unavailable', reason: `Could not load commit details: ${messageOf(error)}` })
   }
-  if (selected === hash) render()
+  if (selected === hash) renderSelection(false)
 }
 
 function select(hash: string | null): void {
   selected = hash
-  render()
-  if (hash === null) return
-  body.querySelector(`tr.commit[data-hash="${hash}"]`)?.scrollIntoView({ block: 'nearest' })
-  void fetchDetails(hash)
+  renderSelection(true)
+  if (hash !== null) void fetchDetails(hash)
 }
 
 /** Moves the selection one commit up or down. */
@@ -137,30 +117,7 @@ async function openFile(path: string): Promise<void> {
     const result = await orca.plugin.request('file.open', { workspaceId, path })
     showStatus(result.kind === 'unavailable' ? result.reason : '')
   } catch (error) {
-    showStatus(`Could not open ${path}: ${error instanceof Error ? error.message : String(error)}`)
-  }
-}
-
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
-
-/** Keeps one repo.wait open while the tab lives, and reloads whenever the refs move. */
-async function watchForChanges(id: string): Promise<void> {
-  let failures = 0
-  for (;;) {
-    try {
-      const result = await orca.plugin.request(
-        'repo.wait',
-        { workspaceId: id, timeoutMs: WAIT_MS },
-        { timeoutMs: WAIT_MS + 15_000 }
-      )
-      failures = 0
-      if (result.kind === 'changed') await load('reset')
-      else if (result.kind === 'unavailable') await sleep(RETRY_UNAVAILABLE_MS)
-    } catch {
-      // The worker restarted or the request timed out: back off, then watch again.
-      failures += 1
-      await sleep(Math.min(MAX_BACKOFF_MS, 1000 * 2 ** failures))
-    }
+    showStatus(`Could not open ${path}: ${messageOf(error)}`)
   }
 }
 
@@ -173,68 +130,100 @@ const detailsActions: DetailsActions = {
   formatDate
 }
 
-const snapshot = (refs: readonly Ref[], h: Head): string => JSON.stringify([h, refs])
+// ---- loading ----
 
-async function request(skip: number): Promise<HistoryResult> {
-  if (workspaceId === null) throw new Error('no workspace')
-  return orca.plugin.request(
-    'history.load',
-    { workspaceId, skip, limit: PAGE_SIZE },
-    { timeoutMs: REQUEST_TIMEOUT_MS }
-  )
+function renderHistory(next: Loaded): void {
+  loaded = next
+  title.textContent = `${next.repoPath}${next.head.branch ? ` · ${next.head.branch}` : ''}`
+  renderRows(body, {
+    commits: next.commits,
+    graph: layoutGraph(next.commits),
+    labels: labelsByHash(next.refs, next.head),
+    headHash: next.head.hash,
+    formatDate
+  })
+  more.hidden = !next.hasMore
+  // Keep the selection across reloads while its commit is still shown.
+  if (selected !== null && !next.commits.some((c) => c.hash === selected)) selected = null
+  renderSelection(false)
 }
 
-async function load(mode: 'reset' | 'more'): Promise<void> {
+const requestPage = (id: string) => (skip: number, limit: number) =>
+  orca.plugin.request('history.load', { workspaceId: id, skip, limit }, { timeoutMs: REQUEST_TIMEOUT_MS })
+
+/**
+ * `refresh` reads the history again, as far down as was loaded; `more` adds one page. A refresh
+ * asked for while another load runs happens right after it.
+ */
+async function load(mode: 'refresh' | 'more'): Promise<void> {
   if (workspaceId === null) return
   if (busy) {
-    // A refresh asked for mid-load runs as soon as this load ends; "more" can wait for a click.
-    if (mode === 'reset') pendingReset = true
+    if (mode === 'refresh') pendingRefresh = true
     return
   }
   busy = true
   refresh.disabled = true
   more.disabled = true
-  let restart = false
   try {
-    const previous = mode === 'more' ? loaded : null
-    const result = await request(previous?.fetched ?? 0)
-    if (result.kind === 'unavailable') {
-      showStatus(result.reason)
-      return
+    const shown = loaded?.fetched ?? 0
+    let target = mode === 'more' ? shown + PAGE_SIZE : Math.max(PAGE_SIZE, shown)
+    let base = mode === 'more' ? loaded : null
+    for (let attempt = 0; ; attempt += 1) {
+      const fetched = await fetchPages(requestPage(workspaceId), target, base)
+      if (fetched.kind === 'unavailable') {
+        showStatus(fetched.reason)
+        return
+      }
+      if (fetched.kind === 'loaded') {
+        showStatus('')
+        renderHistory(fetched.loaded)
+        return
+      }
+      // The refs moved mid-read: read everything again from the top.
+      if (attempt + 1 >= MAX_RESTARTS) {
+        showStatus('The history keeps changing; press Refresh to try again.')
+        return
+      }
+      base = null
+      target = Math.max(target, PAGE_SIZE)
     }
-    showStatus('')
-    // The refs moved between pages, so the next page no longer lines up: start over.
-    if (previous && snapshot(previous.refs, previous.head) !== snapshot(result.refs, result.head)) {
-      restart = true
-      return
-    }
-    // Pages come from one pinned set of refs, so they should never overlap; if they ever did, a
-    // repeated commit would open a second lane, so drop repeats.
-    const seen = new Set(previous?.commits.map((c) => c.hash))
-    const fresh = result.commits.filter((c) => !seen.has(c.hash))
-    loaded = {
-      repoPath: result.repoPath,
-      head: result.head,
-      refs: result.refs,
-      commits: [...(previous?.commits ?? []), ...fresh],
-      fetched: (previous?.fetched ?? 0) + result.commits.length,
-      hasMore: result.hasMore
-    }
-    render()
   } catch (error) {
-    showStatus(`Could not load the history: ${error instanceof Error ? error.message : String(error)}`)
+    showStatus(`Could not load the history: ${messageOf(error)}`)
   } finally {
     busy = false
     refresh.disabled = false
     more.disabled = false
-    if (restart || pendingReset) {
-      pendingReset = false
-      void load('reset')
+    if (pendingRefresh) {
+      pendingRefresh = false
+      void load('refresh')
     }
   }
 }
 
-refresh.addEventListener('click', () => void load('reset'))
+/** Keeps one repo.wait open while the tab lives, and refreshes whenever the refs move. */
+async function watchForChanges(id: string): Promise<void> {
+  let failures = 0
+  for (;;) {
+    try {
+      const result = await orca.plugin.request(
+        'repo.wait',
+        { workspaceId: id, timeoutMs: WAIT_MS, ...(loaded ? { since: loaded.token } : {}) },
+        { timeoutMs: WAIT_MS + 15_000 }
+      )
+      failures = 0
+      if (result.kind === 'changed') await load('refresh')
+      else if (result.kind === 'unavailable') await sleep(RETRY_UNAVAILABLE_MS)
+    } catch {
+      // The worker restarted or the request timed out: back off, then watch again.
+      failures += 1
+      await sleep(Math.min(MAX_BACKOFF_MS, 1000 * 2 ** failures))
+    }
+  }
+}
+
+// ---- input ----
+
+refresh.addEventListener('click', () => void load('refresh'))
 more.addEventListener('click', () => void load('more'))
 body.addEventListener('click', (event) => {
   // Clicks inside the details row belong to its own links and buttons.
@@ -246,22 +235,24 @@ body.addEventListener('click', (event) => {
 document.addEventListener('keydown', (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'r') {
     event.preventDefault()
-    void load('reset')
+    void load('refresh')
   } else if (event.key === 'Escape' && selected !== null) {
     select(null)
-  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+  } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !(event.target as Element).closest?.('.files')) {
+    // The file list keeps its own arrow-key scrolling.
     event.preventDefault()
     step(event.key === 'ArrowDown' ? 1 : -1)
   }
 })
 
-const document_ = await orca.document?.get()
-workspaceId =
-  document_?.content.kind === 'text' ? decodeSentinel(document_.content.text) : null
+// ---- start ----
+
+const opened = await orca.document?.get()
+workspaceId = opened?.content.kind === 'text' ? decodeSentinel(opened.content.text) : null
 if (workspaceId === null) {
   showStatus('This file was not written by Lanes. Open Git Graph with Mod+Alt+G or the command palette.')
 } else {
   showStatus('Loading…')
-  await load('reset')
+  await load('refresh')
   void watchForChanges(workspaceId)
 }

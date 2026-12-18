@@ -28,10 +28,7 @@ export interface TableModel {
   readonly graph: Graph
   readonly labels: ReadonlyMap<string, readonly Label[]>
   readonly headHash: string | null
-  readonly selected: string | null
   readonly formatDate: (seconds: number) => string
-  /** Contents of the details row under the selected commit. */
-  readonly details: (hash: string) => HTMLElement
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -86,10 +83,11 @@ function labelChip(label: Label, color: string): HTMLElement {
   return chip
 }
 
+/** Rebuilds every commit row; call only when the loaded history changes. */
 export function renderRows(body: HTMLTableSectionElement, model: TableModel): void {
-  const rows = model.commits.flatMap((commit, i) => {
+  const rows = model.commits.map((commit, i) => {
     const row = model.graph.rows[i] as GraphRow
-    const tr = el('tr', commit.hash === model.selected ? 'commit selected' : 'commit')
+    const tr = el('tr', 'commit')
     tr.dataset['hash'] = commit.hash
     const graph = el('td', 'col-graph')
     graph.append(graphCell(row, model.graph.width, commit.hash === model.headHash))
@@ -105,13 +103,30 @@ export function renderRows(body: HTMLTableSectionElement, model: TableModel): vo
       el('td', 'col-author', commit.author),
       el('td', 'col-hash', commit.hash.slice(0, 8))
     )
-    if (commit.hash !== model.selected) return [tr]
+    return tr
+  })
+  body.replaceChildren(...rows)
+}
+
+/** Marks one commit row selected and puts `details` under it, touching no other row. */
+export function showSelection(
+  body: HTMLTableSectionElement,
+  hash: string | null,
+  details: HTMLElement | null
+): HTMLTableRowElement | null {
+  body.querySelector('tr.details-row')?.remove()
+  body.querySelector('tr.commit.selected')?.classList.remove('selected')
+  if (hash === null) return null
+  const row = body.querySelector<HTMLTableRowElement>(`tr.commit[data-hash="${CSS.escape(hash)}"]`)
+  if (!row) return null
+  row.classList.add('selected')
+  if (details) {
     const detailsRow = el('tr', 'details-row')
     const cell = el('td')
     cell.colSpan = 5
-    cell.append(model.details(commit.hash))
+    cell.append(details)
     detailsRow.append(cell)
-    return [tr, detailsRow]
-  })
-  body.replaceChildren(...rows)
+    row.after(detailsRow)
+  }
+  return row
 }
