@@ -5,7 +5,8 @@
 export const SENTINEL_DIR = '.orca-lanes'
 /** Also the tab title, and the file name the custom editor claims. */
 export const SENTINEL_NAME = 'Git Graph'
-export const EXCLUDE_LINE = `/${SENTINEL_DIR}/`
+/** Not anchored, so it also matches when the workspace is a subfolder of the repository. */
+export const EXCLUDE_LINE = `${SENTINEL_DIR}/`
 
 const KIND = 'orca-lanes.graph'
 
@@ -29,10 +30,9 @@ export function decodeSentinel(text: string): string | null {
   }
 }
 
-/** info/exclude with the sentinel folder added, or null when it is already listed. */
-export function withExclude(current: string): string | null {
-  const lines = current.split('\n')
-  if (lines.some((line) => line.trim() === EXCLUDE_LINE)) return null
-  const base = current === '' || current.endsWith('\n') ? current : `${current}\n`
-  return `${base}${EXCLUDE_LINE}\n`
+/** Text to append to info/exclude, or null when the sentinel folder is already listed. */
+export function excludeAddition(current: string): string | null {
+  if (current.split('\n').some((line) => line.trim() === EXCLUDE_LINE)) return null
+  const separator = current === '' || current.endsWith('\n') ? '' : '\n'
+  return `${separator}${EXCLUDE_LINE}\n`
 }

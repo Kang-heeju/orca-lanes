@@ -89,7 +89,9 @@ function placeCommit(state: State, commit: Commit): { row: GraphRow; state: Stat
       edges.push({ from: column, to: existing, color: (after[existing] as Lane).color })
       continue
     }
-    const slot = firstFree(after)
+    // Free below and above: reusing a column whose lane ends in this row would read as that
+    // lane passing straight through the commit.
+    const slot = firstFreeInBoth(lanes, after)
     after = setAt(after, slot, { hash: parent, color: nextColor })
     edges.push({ from: column, to: slot, color: nextColor })
     nextColor += 1
@@ -111,6 +113,12 @@ function indexOf(lanes: Lanes, hash: string): number | undefined {
 function firstFree(lanes: Lanes): number {
   const free = lanes.indexOf(null)
   return free === -1 ? lanes.length : free
+}
+
+function firstFreeInBoth(before: Lanes, after: Lanes): number {
+  let i = 0
+  while ((before[i] ?? null) !== null || (after[i] ?? null) !== null) i += 1
+  return i
 }
 
 function setAt(lanes: Lanes, index: number, value: Lane | null): (Lane | null)[] {

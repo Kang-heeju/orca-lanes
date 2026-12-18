@@ -17,6 +17,8 @@ interface Loaded {
   readonly head: Head
   readonly refs: readonly Ref[]
   readonly commits: readonly Commit[]
+  /** Commits the worker has returned so far: the next page's `skip`. */
+  readonly fetched: number
   readonly hasMore: boolean
 }
 
@@ -24,6 +26,7 @@ let workspaceId: string | null = null
 let loaded: Loaded | null = null
 let selected: string | null = null
 let busy = false
+let pendingReset = false
 
 const style = document.createElement('style')
 style.textContent = STYLE
@@ -97,30 +100,39 @@ async function request(skip: number): Promise<HistoryResult> {
 }
 
 async function load(mode: 'reset' | 'more'): Promise<void> {
-  if (busy || workspaceId === null) return
+  if (workspaceId === null) return
+  if (busy) {
+    // A refresh asked for mid-load runs as soon as this load ends; "more" can wait for a click.
+    if (mode === 'reset') pendingReset = true
+    return
+  }
   busy = true
   refresh.disabled = true
   more.disabled = true
+  let restart = false
   try {
-    const skip = mode === 'more' && loaded ? loaded.commits.length : 0
-    const result = await request(skip)
+    const previous = mode === 'more' ? loaded : null
+    const result = await request(previous?.fetched ?? 0)
     if (result.kind === 'unavailable') {
       showStatus(result.reason)
       return
     }
     showStatus('')
-    const previous = mode === 'more' ? loaded : null
-    // The history moved between pages, so the next page no longer lines up: start over.
+    // The refs moved between pages, so the next page no longer lines up: start over.
     if (previous && snapshot(previous.refs, previous.head) !== snapshot(result.refs, result.head)) {
-      busy = false
-      await load('reset')
+      restart = true
       return
     }
+    // Pages come from one pinned set of refs, so they should never overlap; if they ever did, a
+    // repeated commit would open a second lane, so drop repeats.
+    const seen = new Set(previous?.commits.map((c) => c.hash))
+    const fresh = result.commits.filter((c) => !seen.has(c.hash))
     loaded = {
       repoPath: result.repoPath,
       head: result.head,
       refs: result.refs,
-      commits: [...(previous?.commits ?? []), ...result.commits],
+      commits: [...(previous?.commits ?? []), ...fresh],
+      fetched: (previous?.fetched ?? 0) + result.commits.length,
       hasMore: result.hasMore
     }
     render()
@@ -130,6 +142,10 @@ async function load(mode: 'reset' | 'more'): Promise<void> {
     busy = false
     refresh.disabled = false
     more.disabled = false
+    if (restart || pendingReset) {
+      pendingReset = false
+      void load('reset')
+    }
   }
 }
 

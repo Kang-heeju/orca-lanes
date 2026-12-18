@@ -89,6 +89,21 @@ test('a freed column is reused by the next new lane', () => {
   assert.equal(rows[3]?.color, 2)
 })
 
+test('a column freed by a lane ending in this row is not reused in the same row', () => {
+  // Two tips lead into c; c is a merge, so its second parent needs a new lane.
+  const { rows, width } = layoutGraph([c('a', 'c'), c('b', 'c'), c('c', 'p', 'q'), c('p'), c('q')])
+  assert.deepEqual(rows[2]?.top, [
+    { from: 0, to: 0, color: 0 },
+    { from: 1, to: 0, color: 1 }
+  ])
+  // Reusing column 1 would read as lane 1 passing straight through c.
+  assert.deepEqual(rows[2]?.bottom, [
+    { from: 0, to: 0, color: 0 },
+    { from: 0, to: 2, color: 2 }
+  ])
+  assert.equal(width, 3)
+})
+
 test('a parent outside the loaded page keeps its lane open to the bottom', () => {
   const { rows } = layoutGraph([c('b', 'a')])
   assert.deepEqual(rows[0]?.bottom, [{ from: 0, to: 0, color: 0 }])

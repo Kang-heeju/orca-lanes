@@ -1,23 +1,25 @@
 import { assert, test } from 'orca/testing'
-import { LOG_FORMAT, REFS_FORMAT, logArgs, parseLog, parseRefs } from './gitlog'
+import { LOG_FORMAT, REFS_FORMAT, logArgs, parseLog, parseRefs, revisionsInput } from './gitlog'
 
 const F = '\x1f'
-const R = '\x1e'
 
-function record(fields: readonly string[]): string {
-  return fields.join(F) + R
+/** What `git log -z --format=LOG_FORMAT` prints: NUL between fields and after each commit. */
+function nulRecords(...records: (readonly string[])[]): string {
+  return records.map((fields) => `${fields.join('\0')}\0`).join('')
 }
 
-test('logArgs asks for every ref in topological order, one page at a time', () => {
+test('logArgs reads the pinned revisions from stdin, in topological order, one page at a time', () => {
   assert.deepEqual(logArgs({ limit: 300, skip: 600 }), [
     'log',
-    '--all',
     '--topo-order',
     '--no-color',
+    '-z',
     `--format=${LOG_FORMAT}`,
     '--max-count=300',
-    '--skip=600'
+    '--skip=600',
+    '--stdin'
   ])
+  assert.equal(LOG_FORMAT, '%H%x00%P%x00%an%x00%ae%x00%at%x00%s')
 })
 
 test('logArgs leaves --skip out on the first page', () => {
@@ -25,10 +27,10 @@ test('logArgs leaves --skip out on the first page', () => {
 })
 
 test('parseLog reads hash, parents, author, email, time and subject', () => {
-  const out =
-    record(['c3', 'c2 b1', 'Ada', 'ada@example.com', '1700000300', 'Merge branch b']) +
-    '\n' +
-    record(['c1', '', 'Bob', 'bob@example.com', '1700000000', 'Initial commit'])
+  const out = nulRecords(
+    ['c3', 'c2 b1', 'Ada', 'ada@example.com', '1700000300', 'Merge branch b'],
+    ['c1', '', 'Bob', 'bob@example.com', '1700000000', 'Initial commit']
+  )
   assert.deepEqual(parseLog(out), [
     {
       hash: 'c3',
@@ -49,14 +51,19 @@ test('parseLog reads hash, parents, author, email, time and subject', () => {
   ])
 })
 
+test('parseLog keeps control characters that commit text may hold', () => {
+  const [commit] = parseLog(nulRecords(['a', '', 'A\x1fB', 'a@x', '1', 'x\x1ey\x1fz\nw']))
+  assert.equal(commit?.author, 'A\x1fB')
+  assert.equal(commit?.subject, 'x\x1ey\x1fz\nw')
+})
+
 test('parseLog keeps an empty subject and returns nothing for empty output', () => {
-  assert.equal(parseLog(record(['a', '', 'A', 'a@x', '1', '']))[0]?.subject, '')
+  assert.equal(parseLog(nulRecords(['a', '', 'A', 'a@x', '1', '']))[0]?.subject, '')
   assert.deepEqual(parseLog(''), [])
-  assert.deepEqual(parseLog('\n'), [])
 })
 
 test('parseLog refuses a malformed record instead of guessing', () => {
-  assert.throws(() => parseLog(record(['only', 'three', 'fields'])), /malformed git log record/)
+  assert.throws(() => parseLog(nulRecords(['only', 'three', 'fields'])), /malformed git log output/)
 })
 
 test('parseRefs classifies branches, remotes, tags and stash, and peels annotated tags', () => {
@@ -72,16 +79,44 @@ test('parseRefs classifies branches, remotes, tags and stash, and peels annotate
   ]
     .map((f) => f.join(F))
     .join('\n')
-  assert.deepEqual(parseRefs(out), [
+  assert.deepEqual(parseRefs(out, ['origin']), [
     { hash: 'h1', name: 'main', kind: 'branch' },
     { hash: 'h2', name: 'feature/x', kind: 'branch' },
-    { hash: 'h1', name: 'origin/main', kind: 'remote' },
+    { hash: 'h1', name: 'origin/main', kind: 'remote', remote: 'origin' },
     { hash: 'h2', name: 'v1.0', kind: 'tag' },
     { hash: 'h4', name: 'light', kind: 'tag' },
     { hash: 's1', name: 'stash', kind: 'stash' }
   ])
 })
 
-test('REFS_FORMAT separates fields with the unit separator', () => {
+test('parseRefs matches the longest remote name, so remotes may contain slashes', () => {
+  const out = ['h1', '', 'refs/remotes/team/origin/main'].join(F)
+  assert.deepEqual(parseRefs(out, ['team', 'team/origin']), [
+    { hash: 'h1', name: 'team/origin/main', kind: 'remote', remote: 'team/origin' }
+  ])
+  // Without the remote list, the first path segment is the best guess.
+  assert.deepEqual(parseRefs(out, []), [
+    { hash: 'h1', name: 'team/origin/main', kind: 'remote', remote: 'team' }
+  ])
+})
+
+test('REFS_FORMAT separates fields with the unit separator, which ref names cannot hold', () => {
   assert.equal(REFS_FORMAT, '%(objectname)%1f%(*objectname)%1f%(refname)')
+})
+
+test('revisionsInput pins branches, remotes, tags and HEAD, once each, but not the stash', () => {
+  const refs = parseRefs(
+    [
+      ['h1', '', 'refs/heads/main'],
+      ['h1', '', 'refs/remotes/origin/main'],
+      ['h2', '', 'refs/tags/v1'],
+      ['s1', '', 'refs/stash']
+    ]
+      .map((f) => f.join(F))
+      .join('\n'),
+    ['origin']
+  )
+  assert.equal(revisionsInput(refs, 'h9'), 'h1\nh2\nh9\n')
+  assert.equal(revisionsInput(refs, 'h1'), 'h1\nh2\n')
+  assert.equal(revisionsInput([], null), '')
 })

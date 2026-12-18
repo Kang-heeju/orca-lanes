@@ -15,22 +15,22 @@ export type Label =
 
 const ORDER: Record<Label['kind'], number> = { head: 0, branch: 1, remote: 2, tag: 3, stash: 4 }
 
-function splitRemote(name: string): { remote: string; branch: string } {
-  const slash = name.indexOf('/')
-  return { remote: name.slice(0, slash), branch: name.slice(slash + 1) }
-}
+type RemoteRef = Extract<Ref, { kind: 'remote' }>
+
+const remoteBranch = (ref: RemoteRef): string => ref.name.slice(ref.remote.length + 1)
 
 function labelsFor(refs: readonly Ref[], head: Head, hash: string): Label[] {
   const branches = new Set(refs.filter((r) => r.kind === 'branch').map((r) => r.name))
+  const remoteRefs = refs.filter((r): r is RemoteRef => r.kind === 'remote')
   const labels: Label[] = refs.flatMap((ref): Label[] => {
     if (ref.kind === 'branch') {
-      const remotes = refs
-        .filter((r) => r.kind === 'remote' && splitRemote(r.name).branch === ref.name)
-        .map((r) => splitRemote(r.name).remote)
+      const remotes = remoteRefs
+        .filter((r) => remoteBranch(r) === ref.name)
+        .map((r) => r.remote)
         .sort()
       return [{ kind: 'branch', name: ref.name, remotes, head: head.branch === ref.name }]
     }
-    if (ref.kind === 'remote' && branches.has(splitRemote(ref.name).branch)) return []
+    if (ref.kind === 'remote' && branches.has(remoteBranch(ref))) return []
     return [{ kind: ref.kind, name: ref.name }]
   })
   if (head.hash === hash && head.branch === null) labels.push({ kind: 'head', name: 'HEAD' })

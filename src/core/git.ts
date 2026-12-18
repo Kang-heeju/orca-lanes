@@ -23,6 +23,8 @@ export class GitError extends Error {
 export interface RunOptions {
   readonly signal?: AbortSignal
   readonly timeoutMs?: number
+  /** Written to git's stdin, for commands such as `log --stdin`. */
+  readonly input?: string
 }
 
 /** The caller's environment without GIT_* overrides, plus settings that keep git unattended. */
@@ -46,7 +48,7 @@ export function runGit(
   options: RunOptions = {}
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       'git',
       // core.quotepath=off keeps non-ASCII paths readable.
       ['-c', 'core.quotepath=off', '--no-pager', ...args],
@@ -67,5 +69,10 @@ export function runGit(
         resolve(stdout)
       }
     )
+    // Always close stdin, so a command that reads it never waits for more.
+    child.stdin?.on('error', () => {
+      // git may exit before reading everything; the exit status reports what went wrong.
+    })
+    child.stdin?.end(options.input ?? '')
   })
 }

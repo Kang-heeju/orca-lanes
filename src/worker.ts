@@ -2,10 +2,10 @@
 // runs the command that opens the view.
 
 import type { OrcaWorkerApi } from 'orca/worker'
-import { GitError, runGit } from './core/git'
-import { logArgs, parseLog, parseRefs, refsArgs } from './core/gitlog'
+import { GitError } from './core/git'
+import { readHistory } from './core/history'
 import { openGraph } from './open'
-import { MAX_PAGE, type Head, type HistoryRequest, type HistoryResult } from './protocol'
+import { MAX_PAGE, type HistoryRequest, type HistoryResult } from './protocol'
 import { locateWorkspace } from './workspace'
 
 function invalid(message: string): Error {
@@ -23,20 +23,6 @@ function checkRequest(input: HistoryRequest): void {
   }
 }
 
-async function readHead(path: string, signal: AbortSignal): Promise<Head> {
-  const read = (args: string[]): Promise<string | null> =>
-    runGit(path, args, { signal }).then(
-      (out) => out.trim() || null,
-      // Both commands exit non-zero by design: no commits yet, or a detached HEAD.
-      () => null
-    )
-  const [hash, branch] = await Promise.all([
-    read(['rev-parse', '--verify', '-q', 'HEAD']),
-    read(['symbolic-ref', '--short', '-q', 'HEAD'])
-  ])
-  return { hash, branch }
-}
-
 async function loadHistory(
   orca: OrcaWorkerApi,
   input: HistoryRequest,
@@ -47,29 +33,13 @@ async function loadHistory(
   if (!located.ok) return { kind: 'unavailable', reason: located.reason }
   const { id, path } = located.workspace
   try {
-    // One extra commit tells whether another page follows.
-    const [log, refs, head] = await Promise.all([
-      runGit(path, logArgs({ skip: input.skip, limit: input.limit + 1 }), { signal }),
-      runGit(path, refsArgs(), { signal }),
-      readHead(path, signal)
-    ])
-    const commits = parseLog(log)
-    return {
-      kind: 'history',
-      workspaceId: id,
-      repoPath: path,
-      head,
-      refs: parseRefs(refs),
-      commits: commits.slice(0, input.limit),
-      hasMore: commits.length > input.limit
-    }
+    const page = await readHistory(path, input, signal)
+    return { kind: 'history', workspaceId: id, repoPath: path, ...page }
   } catch (error) {
-    if (!(error instanceof GitError)) throw error
-    orca.log(error.message)
-    return {
-      kind: 'unavailable',
-      reason: `Could not read this repository's history: ${error.stderr.trim()}`
-    }
+    const message = error instanceof Error ? error.message : String(error)
+    orca.log(`history.load failed in ${path}: ${message}`)
+    const detail = error instanceof GitError ? error.stderr.trim() : message
+    return { kind: 'unavailable', reason: `Could not read this repository's history: ${detail}` }
   }
 }
 

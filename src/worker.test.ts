@@ -36,7 +36,7 @@ test('history.load pages through the focused workspace history', async () => {
 
     const rest = history(await worker.request('history.load', { skip: 3, limit: 100 }))
     assert.equal(rest.hasMore, false)
-    const all = repo.git('rev-list', '--all', '--count').trim()
+    const all = repo.git('rev-list', '--count', '--branches', '--remotes', '--tags', 'HEAD').trim()
     assert.equal(first.commits.length + rest.commits.length, Number(all))
     assert.deepEqual(worker.refusals, [])
     await worker.deactivate()
