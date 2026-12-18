@@ -30,6 +30,8 @@ export interface TableModel {
   readonly headHash: string | null
   readonly selected: string | null
   readonly formatDate: (seconds: number) => string
+  /** Contents of the details row under the selected commit. */
+  readonly details: (hash: string) => HTMLElement
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -85,7 +87,7 @@ function labelChip(label: Label, color: string): HTMLElement {
 }
 
 export function renderRows(body: HTMLTableSectionElement, model: TableModel): void {
-  const rows = model.commits.map((commit, i) => {
+  const rows = model.commits.flatMap((commit, i) => {
     const row = model.graph.rows[i] as GraphRow
     const tr = el('tr', commit.hash === model.selected ? 'commit selected' : 'commit')
     tr.dataset['hash'] = commit.hash
@@ -103,7 +105,13 @@ export function renderRows(body: HTMLTableSectionElement, model: TableModel): vo
       el('td', 'col-author', commit.author),
       el('td', 'col-hash', commit.hash.slice(0, 8))
     )
-    return tr
+    if (commit.hash !== model.selected) return [tr]
+    const detailsRow = el('tr', 'details-row')
+    const cell = el('td')
+    cell.colSpan = 5
+    cell.append(model.details(commit.hash))
+    detailsRow.append(cell)
+    return [tr, detailsRow]
   })
   body.replaceChildren(...rows)
 }

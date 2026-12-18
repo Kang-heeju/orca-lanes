@@ -42,6 +42,36 @@ circle.node { stroke-width: 2; }
 .ref-remote { opacity: 0.7; font-style: italic; }
 .ref-tag::before { content: '#'; opacity: 0.6; }
 .ref-stash, .ref-head { border-style: dashed; }
+tr.details-row > td { height: auto; padding: 0; white-space: normal; }
+.details {
+  display: flex; gap: 16px; padding: 10px 12px 12px 12px;
+  background: var(--orca-card); color: var(--orca-card-foreground);
+  border-top: 1px solid var(--orca-border); border-bottom: 1px solid var(--orca-border);
+}
+.details-note { padding: 8px 12px; color: var(--orca-muted-foreground); background: var(--orca-card); }
+.details-info { flex: 1 1 55%; min-width: 0; }
+.details-files { flex: 1 1 45%; min-width: 0; border-left: 1px solid var(--orca-border); padding-left: 16px; }
+.field { display: flex; gap: 8px; line-height: 20px; }
+.field-label { flex: 0 0 76px; color: var(--orca-muted-foreground); }
+.hash { font-family: var(--orca-font-mono, ui-monospace, monospace); }
+.message {
+  margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--orca-border);
+  font: inherit; white-space: pre-wrap; word-break: break-word;
+}
+.files-title { color: var(--orca-muted-foreground); margin-bottom: 4px; }
+.files { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; }
+.file { display: flex; align-items: center; gap: 8px; line-height: 20px; }
+.file-status { flex: 0 0 14px; font-weight: 700; font-family: var(--orca-font-mono, ui-monospace, monospace); }
+.status-A { color: #57ab5a; } .status-M { color: #c69026; } .status-D { color: #e5534b; }
+.status-R, .status-C { color: #3b8eea; }
+.file-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.file-stats { flex: none; font-family: var(--orca-font-mono, ui-monospace, monospace); color: var(--orca-muted-foreground); }
+.file-stats .add { color: #57ab5a; } .file-stats .del { color: #e5534b; }
+button.link {
+  padding: 0; border: 0; background: none; color: inherit; cursor: pointer; font: inherit;
+}
+button.link:hover:not(:disabled) { text-decoration: underline; color: var(--orca-primary); }
+button.link:disabled { opacity: 0.6; cursor: default; }
 .more { display: block; margin: 8px auto 16px; }
 [hidden] { display: none !important; }
 `

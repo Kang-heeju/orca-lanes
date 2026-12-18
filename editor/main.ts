@@ -3,9 +3,10 @@
 
 import type { Commit, Ref } from '../src/core/gitlog'
 import { layoutGraph } from '../src/core/layout'
-import type { Head, HistoryResult } from '../src/protocol'
+import type { CommitResult, Head, HistoryResult } from '../src/protocol'
 import { labelsByHash } from '../src/view/labels'
 import { decodeSentinel } from '../src/view/sentinel'
+import { detailsContent, type DetailsActions } from './details'
 import { renderRows } from './render'
 import { STYLE } from './style'
 
@@ -27,6 +28,8 @@ let loaded: Loaded | null = null
 let selected: string | null = null
 let busy = false
 let pendingReset = false
+/** Commits never change, so details stay valid for as long as the tab is open. */
+const detailsCache = new Map<string, CommitResult | 'loading'>()
 
 const style = document.createElement('style')
 style.textContent = STYLE
@@ -84,9 +87,63 @@ function render(): void {
     labels: labelsByHash(loaded.refs, loaded.head),
     headHash: loaded.head.hash,
     selected,
-    formatDate
+    formatDate,
+    details: (hash) => detailsContent(detailsCache.get(hash) ?? 'loading', detailsActions)
   })
   more.hidden = !loaded.hasMore
+}
+
+async function fetchDetails(hash: string): Promise<void> {
+  if (workspaceId === null || detailsCache.has(hash)) return
+  detailsCache.set(hash, 'loading')
+  try {
+    const result = await orca.plugin.request(
+      'commit.details',
+      { workspaceId, hash },
+      { timeoutMs: REQUEST_TIMEOUT_MS }
+    )
+    detailsCache.set(hash, result)
+  } catch (error) {
+    // Not cached as a result, so selecting the commit again retries.
+    detailsCache.delete(hash)
+    showStatus(`Could not load commit details: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  if (selected === hash) render()
+}
+
+function select(hash: string | null): void {
+  selected = hash
+  render()
+  if (hash === null) return
+  body.querySelector(`tr.commit[data-hash="${hash}"]`)?.scrollIntoView({ block: 'nearest' })
+  void fetchDetails(hash)
+}
+
+/** Moves the selection one commit up or down. */
+function step(offset: -1 | 1): void {
+  if (!loaded || loaded.commits.length === 0) return
+  const index = loaded.commits.findIndex((c) => c.hash === selected)
+  const next = index === -1 ? 0 : Math.min(Math.max(index + offset, 0), loaded.commits.length - 1)
+  select(loaded.commits[next]?.hash ?? null)
+}
+
+async function openFile(path: string): Promise<void> {
+  if (workspaceId === null) return
+  try {
+    const result = await orca.plugin.request('file.open', { workspaceId, path })
+    showStatus(result.kind === 'unavailable' ? result.reason : '')
+  } catch (error) {
+    showStatus(`Could not open ${path}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+const detailsActions: DetailsActions = {
+  openFile: (path) => void openFile(path),
+  selectCommit: (hash) => {
+    if (loaded?.commits.some((c) => c.hash === hash)) select(hash)
+    else showStatus(`${hash.slice(0, 8)} is not loaded yet; load more commits to reach it.`)
+  },
+  formatDate
 }
 
 const snapshot = (refs: readonly Ref[], h: Head): string => JSON.stringify([h, refs])
@@ -153,19 +210,21 @@ async function load(mode: 'reset' | 'more'): Promise<void> {
 refresh.addEventListener('click', () => void load('reset'))
 more.addEventListener('click', () => void load('more'))
 body.addEventListener('click', (event) => {
-  const row = (event.target as Element).closest('tr')
-  const hash = row?.dataset['hash']
+  // Clicks inside the details row belong to its own links and buttons.
+  const row = (event.target as Element).closest('tr.commit')
+  const hash = row instanceof HTMLElement ? row.dataset['hash'] : undefined
   if (!hash) return
-  selected = selected === hash ? null : hash
-  render()
+  select(selected === hash ? null : hash)
 })
 document.addEventListener('keydown', (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'r') {
     event.preventDefault()
     void load('reset')
   } else if (event.key === 'Escape' && selected !== null) {
-    selected = null
-    render()
+    select(null)
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    step(event.key === 'ArrowDown' ? 1 : -1)
   }
 })
 
