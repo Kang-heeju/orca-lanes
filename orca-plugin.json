@@ -10,5 +10,30 @@
   "execution": "trusted-worker",
   "pluginApi": 1,
   "main": "src/worker.ts",
-  "capabilities": []
+  "contributes": {
+    "commands": [
+      {
+        "id": "lanes.open",
+        "title": "Lanes: Open Git Graph",
+        "when": "workspace"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "lanes.open",
+        "key": "Mod+Alt+G",
+        "when": "workspace"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "graph",
+        "title": "Git Graph",
+        "filenames": ["Git Graph"],
+        "entry": "editor/main.ts",
+        "frame": "isolated"
+      }
+    ]
+  },
+  "capabilities": [{ "kind": "workspace:read" }, { "kind": "workspace:write" }]
 }

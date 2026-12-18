@@ -1,0 +1,13 @@
+{
+  "name": "orca-lanes",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "orca plugin test .",
+    "typecheck": "tsc --noEmit -p .",
+    "check": "orca plugin validate . && orca plugin check ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0"
+  }
+}
