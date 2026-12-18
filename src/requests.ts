@@ -1,4 +1,4 @@
-// Handlers for the graph view's commit.details and file.open requests.
+// Handlers for the graph view's commit.details, file.open and repo.wait requests.
 
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -6,7 +6,16 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { readCommitDetails } from './core/commit'
 import { isCommitHash } from './core/details'
 import { GitError, runGit } from './core/git'
-import type { CommitRequest, CommitResult, FileRequest, FileResult } from './protocol'
+import { waitForRefChange } from './core/watch'
+import {
+  type CommitRequest,
+  type CommitResult,
+  type FileRequest,
+  type FileResult,
+  MAX_WAIT_MS,
+  type WaitRequest,
+  type WaitResult
+} from './protocol'
 import { locateWorkspace } from './workspace'
 
 export function invalid(message: string): Error {
@@ -70,5 +79,27 @@ export async function openFile(orca: OrcaWorkerApi, input: FileRequest): Promise
   } catch (error) {
     orca.log(`file.open failed for ${input.path}: ${describe(error)}`)
     return { kind: 'unavailable', reason: `Could not open ${input.path}: ${describe(error)}` }
+  }
+}
+
+export async function waitForChange(
+  orca: OrcaWorkerApi,
+  input: WaitRequest,
+  signal: AbortSignal
+): Promise<WaitResult> {
+  checkWorkspaceId(input.workspaceId)
+  const { timeoutMs } = input
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 50 || timeoutMs > MAX_WAIT_MS) {
+    throw invalid(`invalid timeoutMs: 50..${MAX_WAIT_MS}`)
+  }
+  const located = await locateWorkspace(orca, input.workspaceId)
+  if (!located.ok) return { kind: 'unavailable', reason: located.reason }
+  try {
+    const outcome = await waitForRefChange(located.workspace.path, { timeoutMs, signal })
+    // An aborted wait has no one listening; any answer will do.
+    return { kind: outcome === 'changed' ? 'changed' : 'timeout' }
+  } catch (error) {
+    orca.log(`repo.wait failed: ${describe(error)}`)
+    return { kind: 'unavailable', reason: `Cannot watch this repository: ${describe(error)}` }
   }
 }

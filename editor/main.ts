@@ -12,6 +12,10 @@ import { STYLE } from './style'
 
 const PAGE_SIZE = 300
 const REQUEST_TIMEOUT_MS = 60_000
+/** How long one repo.wait holds before the view asks again; below the worker's cap. */
+const WAIT_MS = 100_000
+const RETRY_UNAVAILABLE_MS = 30_000
+const MAX_BACKOFF_MS = 60_000
 
 interface Loaded {
   readonly repoPath: string
@@ -137,6 +141,29 @@ async function openFile(path: string): Promise<void> {
   }
 }
 
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+/** Keeps one repo.wait open while the tab lives, and reloads whenever the refs move. */
+async function watchForChanges(id: string): Promise<void> {
+  let failures = 0
+  for (;;) {
+    try {
+      const result = await orca.plugin.request(
+        'repo.wait',
+        { workspaceId: id, timeoutMs: WAIT_MS },
+        { timeoutMs: WAIT_MS + 15_000 }
+      )
+      failures = 0
+      if (result.kind === 'changed') await load('reset')
+      else if (result.kind === 'unavailable') await sleep(RETRY_UNAVAILABLE_MS)
+    } catch {
+      // The worker restarted or the request timed out: back off, then watch again.
+      failures += 1
+      await sleep(Math.min(MAX_BACKOFF_MS, 1000 * 2 ** failures))
+    }
+  }
+}
+
 const detailsActions: DetailsActions = {
   openFile: (path) => void openFile(path),
   selectCommit: (hash) => {
@@ -236,4 +263,5 @@ if (workspaceId === null) {
 } else {
   showStatus('Loading…')
   await load('reset')
+  void watchForChanges(workspaceId)
 }

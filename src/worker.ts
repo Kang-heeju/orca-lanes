@@ -6,7 +6,7 @@ import { GitError } from './core/git'
 import { readHistory } from './core/history'
 import { openGraph } from './open'
 import { MAX_PAGE, type HistoryRequest, type HistoryResult } from './protocol'
-import { commitDetails, invalid, openFile } from './requests'
+import { commitDetails, invalid, openFile, waitForChange } from './requests'
 import { locateWorkspace } from './workspace'
 
 function checkRequest(input: HistoryRequest): void {
@@ -44,5 +44,6 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('history.load', (input, { signal }) => loadHistory(orca, input, signal))
   orca.panels.handle('commit.details', (input, { signal }) => commitDetails(orca, input, signal))
   orca.panels.handle('file.open', (input) => openFile(orca, input))
+  orca.panels.handle('repo.wait', (input, { signal }) => waitForChange(orca, input, signal))
   orca.commands.register('lanes.open', () => openGraph(orca))
 }

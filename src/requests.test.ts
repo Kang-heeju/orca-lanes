@@ -97,3 +97,22 @@ test('file.open explains a file that no longer exists and refuses paths that cli
     repo.remove()
   }
 })
+
+test('repo.wait answers changed after a commit and refuses an out-of-range timeout', async () => {
+  const repo = makeFixtureRepo()
+  try {
+    const worker = await mountWorker(main, { host: hostFor(repo.dir) })
+    const waiting = worker.request('repo.wait', { workspaceId: 'w1', timeoutMs: 10_000 })
+    await new Promise((r) => setTimeout(r, 200))
+    repo.git('commit', '-q', '--allow-empty', '-m', 'wake up')
+    assert.deepEqual(await waiting, { kind: 'changed' })
+    assert.deepEqual(await worker.request('repo.wait', { workspaceId: 'w1', timeoutMs: 60 }), {
+      kind: 'timeout'
+    })
+    for (const timeoutMs of [0, 49, 200_000, 1.5]) {
+      await assert.rejects(worker.request('repo.wait', { workspaceId: 'w1', timeoutMs }), /invalid timeoutMs/)
+    }
+  } finally {
+    repo.remove()
+  }
+})
