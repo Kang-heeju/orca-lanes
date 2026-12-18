@@ -55,6 +55,7 @@ const body = table.createTBody()
 const more = document.createElement('button')
 more.className = 'more'
 more.textContent = 'Load more commits'
+more.hidden = true
 
 const scroller = document.createElement('main')
 scroller.append(table, more)

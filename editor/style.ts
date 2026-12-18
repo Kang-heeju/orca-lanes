@@ -43,4 +43,5 @@ circle.node { stroke-width: 2; }
 .ref-tag::before { content: '#'; opacity: 0.6; }
 .ref-stash, .ref-head { border-style: dashed; }
 .more { display: block; margin: 8px auto 16px; }
+[hidden] { display: none !important; }
 `
