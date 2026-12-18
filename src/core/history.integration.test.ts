@@ -3,7 +3,7 @@
 import { assert, test } from 'orca/testing'
 import { emptyDir, makeFixtureRepo } from '../testing/fixture-repo'
 import { GitError, runGit } from './git'
-import { readHistory } from './history'
+import { readHistory, readRefsToken } from './history'
 import { layoutGraph, type GraphRow, type Segment } from './layout'
 
 const key = (s: Segment, end: 'from' | 'to'): string => `${s[end]}:${s.color}`
@@ -102,12 +102,14 @@ test('a repository with no commits has an empty history', async () => {
   const empty = emptyDir()
   try {
     await runGit(empty.dir, ['init', '-q'])
-    assert.deepEqual(await readHistory(empty.dir, { skip: 0, limit: 10 }), {
+    const { token, ...page } = await readHistory(empty.dir, { skip: 0, limit: 10 })
+    assert.deepEqual(page, {
       head: { hash: null, branch: (await runGit(empty.dir, ['symbolic-ref', '--short', 'HEAD'])).trim() },
       refs: [],
       commits: [],
       hasMore: false
     })
+    assert.equal(token, await readRefsToken(empty.dir))
   } finally {
     empty.remove()
   }
@@ -123,5 +125,20 @@ test('runGit reports git failures with their stderr', async () => {
     })
   } finally {
     empty.remove()
+  }
+})
+
+test('the refs token stays put until a ref or HEAD moves', async () => {
+  const repo = makeFixtureRepo()
+  try {
+    const { token } = await readHistory(repo.dir, { skip: 0, limit: 5 })
+    assert.equal(await readRefsToken(repo.dir), token)
+    repo.git('commit', '-q', '--allow-empty', '-m', 'move')
+    const moved = await readRefsToken(repo.dir)
+    assert.notEqual(moved, token)
+    repo.git('checkout', '-q', 'main')
+    assert.notEqual(await readRefsToken(repo.dir), moved)
+  } finally {
+    repo.remove()
   }
 })

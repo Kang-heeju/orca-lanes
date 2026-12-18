@@ -55,3 +55,29 @@ test('details show renames, binary files and a multi-line message', async () => 
 test('readCommitDetails refuses anything but a commit hash', async () => {
   await assert.rejects(readCommitDetails('/', '--output=/tmp/x'), /not a commit hash/)
 })
+
+test('details count lines for a path that contains a tab', async () => {
+  const repo = makeFixtureRepo()
+  try {
+    repo.git('checkout', '-q', 'main')
+    writeFileSync(join(repo.dir, 'tab\tname.txt'), 'one\ntwo\n')
+    repo.git('add', '-A')
+    repo.git('commit', '-q', '-m', 'tabbed')
+    const details = await readCommitDetails(repo.dir, repo.git('rev-parse', 'HEAD').trim())
+    assert.deepEqual(details.files, [{ status: 'A', path: 'tab\tname.txt', additions: 2, deletions: 0 }])
+  } finally {
+    repo.remove()
+  }
+})
+
+test('an annotated tag hash shows the commit it tags, not the tag', async () => {
+  const repo = makeFixtureRepo()
+  try {
+    const tagObject = repo.git('rev-parse', 'v1').trim()
+    const details = await readCommitDetails(repo.dir, tagObject)
+    // Peeled to the tagged commit, the merge.
+    assert.equal(details.message, 'Merge feature')
+  } finally {
+    repo.remove()
+  }
+})

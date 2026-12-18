@@ -49,7 +49,8 @@ export function isCommitHash(value: string): boolean {
 }
 
 export function detailsArgs(hash: string): string[] {
-  return ['show', '-s', '-z', '--no-color', `--format=${DETAILS_FORMAT}`, hash]
+  // ^{commit} peels a tag to its commit and makes git refuse a tree or blob.
+  return ['show', '-s', '-z', '--no-color', `--format=${DETAILS_FORMAT}`, `${hash}^{commit}`]
 }
 
 export function diffArgs(
@@ -113,7 +114,9 @@ export function parseNumstat(output: string): CountEntry[] {
   const tokens = tokensOf(output)
   const entries: CountEntry[] = []
   for (let i = 0; i < tokens.length; ) {
-    const [added = '', deleted = '', path = ''] = (tokens[i] ?? '').split('\t')
+    // Split on the first two tabs only: a path may contain tabs itself.
+    const match = /^([^\t]*)\t([^\t]*)\t([\s\S]*)$/.exec(tokens[i] ?? '')
+    const [, added = '', deleted = '', path = ''] = match ?? []
     const count = (n: string): number | null => (n === '-' ? null : Number(n))
     if (path === '') {
       // A rename or copy: the old and new paths follow as their own fields.

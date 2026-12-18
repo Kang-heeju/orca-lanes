@@ -47,6 +47,8 @@ export interface WaitRequest {
   readonly workspaceId: string
   /** How long to wait for a change, 50 ms to MAX_WAIT_MS. */
   readonly timeoutMs: number
+  /** The `token` of the history the view shows; a different one now answers `changed` at once. */
+  readonly since?: string
 }
 
 export type WaitResult = { readonly kind: 'changed' | 'timeout' } | Unavailable

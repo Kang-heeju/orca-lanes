@@ -1,6 +1,7 @@
 import { assert, test } from 'orca/testing'
 import {
   DETAILS_FORMAT,
+  detailsArgs,
   diffArgs,
   isCommitHash,
   mergeFileStats,
@@ -70,6 +71,16 @@ test('parseNumstat reads line counts, renames and binary files', () => {
     { path: 'new name.ts', additions: 0, deletions: 0 },
     { path: 'image.png', additions: null, deletions: null }
   ])
+})
+
+test('parseNumstat keeps tabs that are part of a path', () => {
+  assert.deepEqual(parseNumstat('2\t0\ttab\tname.txt\0'), [
+    { path: 'tab\tname.txt', additions: 2, deletions: 0 }
+  ])
+})
+
+test('detailsArgs peels to a commit, so a tag, tree or blob hash is refused by git', () => {
+  assert.equal(detailsArgs('abc1234').at(-1), 'abc1234^{commit}')
 })
 
 test('mergeFileStats joins status and counts by path, keeping status order', () => {

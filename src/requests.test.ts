@@ -1,9 +1,9 @@
 // commit.details and file.open, through the worker as the graph view calls them.
 
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { makeFixtureRepo } from './testing/fixture-repo'
+import { emptyDir, makeFixtureRepo } from './testing/fixture-repo'
 import * as main from './worker'
 
 function hostFor(path: string) {
@@ -113,6 +113,41 @@ test('repo.wait answers changed after a commit and refuses an out-of-range timeo
       await assert.rejects(worker.request('repo.wait', { workspaceId: 'w1', timeoutMs }), /invalid timeoutMs/)
     }
   } finally {
+    repo.remove()
+  }
+})
+
+test('repo.wait answers at once when the view shows refs that have since moved', async () => {
+  const repo = makeFixtureRepo()
+  try {
+    const worker = await mountWorker(main, { host: hostFor(repo.dir) })
+    const shown = await worker.request('history.load', { workspaceId: 'w1', skip: 0, limit: 5 })
+    assert.equal(shown.kind, 'history')
+    const since = shown.kind === 'history' ? shown.token : ''
+    repo.git('commit', '-q', '--allow-empty', '-m', 'landed between load and wait')
+    const started = Date.now()
+    assert.deepEqual(await worker.request('repo.wait', { workspaceId: 'w1', timeoutMs: 10_000, since }), {
+      kind: 'changed'
+    })
+    assert.ok(Date.now() - started < 5_000)
+  } finally {
+    repo.remove()
+  }
+})
+
+test('file.open will not follow a link out of the workspace', async () => {
+  const repo = makeFixtureRepo()
+  const outside = emptyDir('orca-lanes-outside-')
+  try {
+    writeFileSync(join(outside.dir, 'secret.txt'), 'secret')
+    symlinkSync(outside.dir, join(repo.dir, 'docs'))
+    const host = hostFor(repo.dir)
+    const worker = await mountWorker(main, { host })
+    const result = await worker.request('file.open', { workspaceId: 'w1', path: 'docs/secret.txt' })
+    assert.equal(result.kind, 'unavailable')
+    assert.deepEqual(host.callsOf('editor.open'), [])
+  } finally {
+    outside.remove()
     repo.remove()
   }
 })
