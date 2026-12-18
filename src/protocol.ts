@@ -23,7 +23,13 @@ export interface HistoryRequest {
   readonly workspaceId?: string
   readonly skip: number
   readonly limit: number
+  /** Branch names to show, local or remote; every branch when left out. */
+  readonly branches?: readonly string[]
+  /** Whether to include remote branches when showing every branch; defaults to true. */
+  readonly remotes?: boolean
 }
+
+export const MAX_FILTER_BRANCHES = 1000
 
 export interface CommitRequest {
   readonly workspaceId: string

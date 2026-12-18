@@ -65,3 +65,21 @@ test('history.load refuses a bad page request', async () => {
     await assert.rejects(worker.request('history.load', input), /invalid page/)
   }
 })
+
+test('history.load passes a branch filter on and refuses a malformed one', async () => {
+  const repo = makeFixtureRepo()
+  try {
+    const worker = await mountWorker(main, { host: hostFor(repo.dir) })
+    const result = history(await worker.request('history.load', { skip: 0, limit: 100, branches: ['main'] }))
+    assert.equal(result.commits[0]?.subject, 'Merge feature')
+    assert.ok(!result.commits.some((c) => c.subject === 'side work'))
+    for (const bad of [{ branches: 'main' }, { branches: [''] }, { branches: [3] }, { remotes: 'no' }]) {
+      await assert.rejects(
+        worker.request('history.load', { skip: 0, limit: 10, ...bad } as never),
+        /invalid (branches|remotes)/
+      )
+    }
+  } finally {
+    repo.remove()
+  }
+})

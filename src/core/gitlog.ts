@@ -56,15 +56,40 @@ export function refsArgs(): string[] {
   return ['for-each-ref', `--format=${REFS_FORMAT}`]
 }
 
+export interface BranchFilter {
+  /**
+   * Branch names to start from, local (`main`) or remote (`origin/main`). Left out, the graph
+   * starts from every branch, tag and HEAD.
+   */
+  readonly branches?: readonly string[]
+  /** Whether remote branches are included when no branches are chosen. Defaults to true. */
+  readonly remotes?: boolean
+}
+
 /**
- * The commits the graph starts from: every branch, remote branch and tag, and HEAD. Pinning
- * them keeps pages consistent with the refs they were read with, and leaves out what `--all`
- * would add (notes, the stash's internal commits, other worktrees' detached HEADs).
+ * The commits the graph starts from: by default every branch, remote branch and tag, and HEAD;
+ * with chosen branches, only those. Pinning them keeps pages consistent with the refs they were
+ * read with, and leaves out what `--all` would add (notes, the stash's internal commits, other
+ * worktrees' detached HEADs).
  */
-export function revisionsInput(refs: readonly Ref[], headHash: string | null): string {
-  const hashes = refs.filter((r) => r.kind !== 'stash').map((r) => r.hash)
-  const unique = [...new Set(headHash === null ? hashes : [...hashes, headHash])]
-  return unique.map((hash) => `${hash}\n`).join('')
+export function revisionsInput(
+  refs: readonly Ref[],
+  headHash: string | null,
+  filter: BranchFilter = {}
+): string {
+  const { branches, remotes = true } = filter
+  const hashes =
+    branches === undefined
+      ? [
+          ...refs
+            .filter((r) => r.kind !== 'stash' && (remotes || r.kind !== 'remote'))
+            .map((r) => r.hash),
+          ...(headHash === null ? [] : [headHash])
+        ]
+      : refs
+          .filter((r) => (r.kind === 'branch' || r.kind === 'remote') && branches.includes(r.name))
+          .map((r) => r.hash)
+  return [...new Set(hashes)].map((hash) => `${hash}\n`).join('')
 }
 
 export function parseLog(output: string): Commit[] {

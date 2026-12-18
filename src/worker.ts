@@ -5,7 +5,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { GitError } from './core/git'
 import { readHistory } from './core/history'
 import { openGraph } from './open'
-import { MAX_PAGE, type HistoryRequest, type HistoryResult } from './protocol'
+import { MAX_FILTER_BRANCHES, MAX_PAGE, type HistoryRequest, type HistoryResult } from './protocol'
 import { commitDetails, invalid, openFile, waitForChange } from './requests'
 import { locateWorkspace } from './workspace'
 
@@ -18,6 +18,16 @@ function checkRequest(input: HistoryRequest): void {
   if (workspaceId !== undefined && (typeof workspaceId !== 'string' || workspaceId === '')) {
     throw invalid('invalid workspaceId')
   }
+  const { branches, remotes } = input
+  if (
+    branches !== undefined &&
+    (!Array.isArray(branches) ||
+      branches.length > MAX_FILTER_BRANCHES ||
+      !branches.every((b) => typeof b === 'string' && b !== '' && b.length <= 1024))
+  ) {
+    throw invalid(`invalid branches: up to ${MAX_FILTER_BRANCHES} non-empty names`)
+  }
+  if (remotes !== undefined && typeof remotes !== 'boolean') throw invalid('invalid remotes')
 }
 
 async function loadHistory(

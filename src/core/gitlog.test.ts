@@ -120,3 +120,32 @@ test('revisionsInput pins branches, remotes, tags and HEAD, once each, but not t
   assert.equal(revisionsInput(refs, 'h1'), 'h1\nh2\n')
   assert.equal(revisionsInput([], null), '')
 })
+
+const filterRefs = parseRefs(
+  [
+    ['h1', '', 'refs/heads/main'],
+    ['h2', '', 'refs/heads/feature'],
+    ['h3', '', 'refs/remotes/origin/main'],
+    ['h4', '', 'refs/remotes/origin/wip'],
+    ['h5', '', 'refs/tags/v1'],
+    ['s1', '', 'refs/stash']
+  ]
+    .map((f) => f.join(F))
+    .join('\n'),
+  ['origin']
+)
+
+test('revisionsInput can leave remote branches out', () => {
+  assert.equal(revisionsInput(filterRefs, 'h1', { remotes: false }), 'h1\nh2\nh5\n')
+})
+
+test('revisionsInput with chosen branches starts from those branches only', () => {
+  assert.equal(revisionsInput(filterRefs, 'h9', { branches: ['feature', 'origin/wip'] }), 'h2\nh4\n')
+  // Names that no longer exist are skipped; tags and HEAD are not added.
+  assert.equal(revisionsInput(filterRefs, 'h9', { branches: ['gone', 'main'] }), 'h1\n')
+  assert.equal(revisionsInput(filterRefs, 'h9', { branches: ['gone'] }), '')
+})
+
+test('revisionsInput ignores the remote switch for a remote branch chosen by name', () => {
+  assert.equal(revisionsInput(filterRefs, 'h9', { branches: ['origin/main'], remotes: false }), 'h3\n')
+})

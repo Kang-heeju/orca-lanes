@@ -72,6 +72,27 @@ button.link {
 }
 button.link:hover:not(:disabled) { text-decoration: underline; color: var(--orca-primary); }
 button.link:disabled { opacity: 0.6; cursor: default; }
+.branch-filter { position: relative; display: flex; align-items: center; gap: 6px; }
+.filter-label { color: var(--orca-muted-foreground); }
+.filter-button { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-remotes { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; color: var(--orca-muted-foreground); cursor: pointer; }
+.filter-popover {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 10; width: 300px;
+  padding: 6px; border: 1px solid var(--orca-border); border-radius: var(--orca-radius, 6px);
+  background: var(--orca-popover); color: var(--orca-popover-foreground);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+}
+.filter-search {
+  box-sizing: border-box; width: 100%; margin-bottom: 6px; padding: 4px 6px; font: inherit;
+  color: var(--orca-foreground); background: var(--orca-input, var(--orca-background));
+  border: 1px solid var(--orca-border); border-radius: 4px;
+}
+.filter-list { max-height: 320px; overflow: auto; }
+.filter-group { margin: 6px 2px 2px; font-size: 11px; color: var(--orca-muted-foreground); text-transform: uppercase; }
+.filter-option { display: flex; align-items: center; gap: 6px; padding: 2px; line-height: 20px; cursor: pointer; border-radius: 4px; }
+.filter-option:hover { background: var(--orca-muted); }
+.filter-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-empty { padding: 4px 2px; color: var(--orca-muted-foreground); }
 .more { display: block; margin: 8px auto 16px; }
 [hidden] { display: none !important; }
 `

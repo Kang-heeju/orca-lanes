@@ -3,7 +3,16 @@
 
 import { createHash } from 'node:crypto'
 import { runGit } from './git'
-import { type Commit, type Ref, logArgs, parseLog, parseRefs, refsArgs, revisionsInput } from './gitlog'
+import {
+  type BranchFilter,
+  type Commit,
+  type Ref,
+  logArgs,
+  parseLog,
+  parseRefs,
+  refsArgs,
+  revisionsInput
+} from './gitlog'
 
 export interface Head {
   /** Commit HEAD points at; null in a repository with no commits yet. */
@@ -55,7 +64,7 @@ export async function readHead(path: string, signal?: AbortSignal): Promise<Head
 
 export async function readHistory(
   path: string,
-  page: { readonly skip: number; readonly limit: number },
+  page: { readonly skip: number; readonly limit: number } & BranchFilter,
   signal?: AbortSignal
 ): Promise<HistoryPage> {
   const [{ refsOut, head, token }, remotesOut] = await Promise.all([
@@ -64,7 +73,7 @@ export async function readHistory(
   ])
   const remotes = remotesOut.split('\n').filter((r) => r !== '')
   const refs = parseRefs(refsOut, remotes)
-  const input = revisionsInput(refs, head.hash)
+  const input = revisionsInput(refs, head.hash, { branches: page.branches, remotes: page.remotes })
   if (input === '') return { head, refs, commits: [], hasMore: false, token }
   // One extra commit tells whether another page follows.
   const log = await runGit(path, logArgs({ skip: page.skip, limit: page.limit + 1 }), {

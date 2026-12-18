@@ -142,3 +142,20 @@ test('the refs token stays put until a ref or HEAD moves', async () => {
     repo.remove()
   }
 })
+
+test('a branch filter shows only what the chosen branches reach', async () => {
+  const repo = makeFixtureRepo()
+  try {
+    const feature = await readHistory(repo.dir, { skip: 0, limit: 100, branches: ['feature'] })
+    assert.deepEqual(
+      feature.commits.map((c) => c.subject),
+      ['feature two', 'feature one', 'second', 'root']
+    )
+    // Every ref is still listed, so the view can offer them all in its branch picker.
+    assert.ok(feature.refs.some((r) => r.name === 'side'))
+    const none = await readHistory(repo.dir, { skip: 0, limit: 100, branches: ['deleted'] })
+    assert.deepEqual(none.commits, [])
+  } finally {
+    repo.remove()
+  }
+})

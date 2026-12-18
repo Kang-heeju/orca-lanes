@@ -6,6 +6,7 @@ import type { CommitResult } from '../src/protocol'
 import { labelsByHash } from '../src/view/labels'
 import { decodeSentinel } from '../src/view/sentinel'
 import { detailsContent, type DetailsActions } from './details'
+import { createBranchFilter, type FilterState, SHOW_ALL } from './filter'
 import { fetchPages, type Loaded } from './history'
 import { renderRows, showSelection } from './render'
 import { STYLE } from './style'
@@ -21,8 +22,10 @@ const MAX_RESTARTS = 3
 let workspaceId: string | null = null
 let loaded: Loaded | null = null
 let selected: string | null = null
+let filter: FilterState = SHOW_ALL
 let busy = false
-let pendingRefresh = false
+/** A load asked for while another runs; `reset` (a new filter) wins over `refresh`. */
+let pending: 'refresh' | 'reset' | null = null
 /** Commits never change, so details stay valid while the tab is open; failures are retried. */
 const detailsCache = new Map<string, CommitResult | 'loading'>()
 
@@ -36,7 +39,11 @@ title.className = 'repo'
 const refresh = document.createElement('button')
 refresh.textContent = 'Refresh'
 refresh.title = 'Refresh (Mod+R)'
-toolbar.append(title, refresh)
+const branchFilter = createBranchFilter(filter, (next) => {
+  filter = next
+  void load('reset')
+})
+toolbar.append(branchFilter.element, title, refresh)
 
 const status = document.createElement('p')
 status.className = 'status'
@@ -138,38 +145,56 @@ function renderHistory(next: Loaded): void {
   renderRows(body, {
     commits: next.commits,
     graph: layoutGraph(next.commits),
-    labels: labelsByHash(next.refs, next.head),
+    labels: labelsByHash(
+      filter.remotes ? next.refs : next.refs.filter((r) => r.kind !== 'remote'),
+      next.head
+    ),
     headHash: next.head.hash,
     formatDate
   })
   more.hidden = !next.hasMore
+  branchFilter.setRefs(next.refs)
+  if (next.commits.length === 0) showStatus('No commits match the branch filter.')
   // Keep the selection across reloads while its commit is still shown.
   if (selected !== null && !next.commits.some((c) => c.hash === selected)) selected = null
   renderSelection(false)
 }
 
-const requestPage = (id: string) => (skip: number, limit: number) =>
-  orca.plugin.request('history.load', { workspaceId: id, skip, limit }, { timeoutMs: REQUEST_TIMEOUT_MS })
+const requestPage = (id: string, chosen: FilterState) => (skip: number, limit: number) =>
+  orca.plugin.request(
+    'history.load',
+    {
+      workspaceId: id,
+      skip,
+      limit,
+      remotes: chosen.remotes,
+      ...(chosen.branches === null ? {} : { branches: chosen.branches })
+    },
+    { timeoutMs: REQUEST_TIMEOUT_MS }
+  )
 
 /**
- * `refresh` reads the history again, as far down as was loaded; `more` adds one page. A refresh
- * asked for while another load runs happens right after it.
+ * `refresh` reads the history again, as far down as was loaded; `reset` reads the first page
+ * again (after a filter change); `more` adds one page. A refresh or reset asked for while
+ * another load runs happens right after it.
  */
-async function load(mode: 'refresh' | 'more'): Promise<void> {
+async function load(mode: 'refresh' | 'reset' | 'more'): Promise<void> {
   if (workspaceId === null) return
   if (busy) {
-    if (mode === 'refresh') pendingRefresh = true
+    if (mode === 'reset') pending = 'reset'
+    else if (mode === 'refresh' && pending === null) pending = 'refresh'
     return
   }
   busy = true
   refresh.disabled = true
   more.disabled = true
   try {
-    const shown = loaded?.fetched ?? 0
+    const shown = mode === 'reset' ? 0 : (loaded?.fetched ?? 0)
     let target = mode === 'more' ? shown + PAGE_SIZE : Math.max(PAGE_SIZE, shown)
     let base = mode === 'more' ? loaded : null
+    const chosen = filter
     for (let attempt = 0; ; attempt += 1) {
-      const fetched = await fetchPages(requestPage(workspaceId), target, base)
+      const fetched = await fetchPages(requestPage(workspaceId, chosen), target, base)
       if (fetched.kind === 'unavailable') {
         showStatus(fetched.reason)
         return
@@ -193,10 +218,9 @@ async function load(mode: 'refresh' | 'more'): Promise<void> {
     busy = false
     refresh.disabled = false
     more.disabled = false
-    if (pendingRefresh) {
-      pendingRefresh = false
-      void load('refresh')
-    }
+    const next = pending
+    pending = null
+    if (next !== null) void load(next)
   }
 }
 
@@ -236,10 +260,13 @@ document.addEventListener('keydown', (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'r') {
     event.preventDefault()
     void load('refresh')
-  } else if (event.key === 'Escape' && selected !== null) {
+  } else if (event.key === 'Escape' && selected !== null && !branchFilter.isOpen()) {
     select(null)
-  } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !(event.target as Element).closest?.('.files')) {
-    // The file list keeps its own arrow-key scrolling.
+  } else if (
+    (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
+    !(event.target as Element).closest?.('.files, .branch-filter')
+  ) {
+    // The file list and the branch picker keep their own arrow keys.
     event.preventDefault()
     step(event.key === 'ArrowDown' ? 1 : -1)
   }
