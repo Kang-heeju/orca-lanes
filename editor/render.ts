@@ -130,3 +130,15 @@ export function showSelection(
   }
   return row
 }
+
+/** Marks the rows of `hashes` as find matches and scrolls the current one into view. */
+export function markMatches(body: HTMLTableSectionElement, hashes: readonly string[], current: string | null): void {
+  for (const row of body.querySelectorAll('tr.match')) row.classList.remove('match', 'match-current')
+  for (const hash of hashes) {
+    body.querySelector(`tr.commit[data-hash="${CSS.escape(hash)}"]`)?.classList.add('match')
+  }
+  if (current === null) return
+  const row = body.querySelector(`tr.commit[data-hash="${CSS.escape(current)}"]`)
+  row?.classList.add('match-current')
+  row?.scrollIntoView({ block: 'center' })
+}

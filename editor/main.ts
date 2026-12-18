@@ -3,12 +3,13 @@
 
 import { layoutGraph } from '../src/core/layout'
 import type { CommitResult } from '../src/protocol'
-import { labelsByHash } from '../src/view/labels'
+import { type Label, labelsByHash } from '../src/view/labels'
 import { decodeSentinel } from '../src/view/sentinel'
 import { detailsContent, type DetailsActions } from './details'
 import { createBranchFilter, type FilterState, SHOW_ALL } from './filter'
 import { fetchPages, type Loaded } from './history'
-import { renderRows, showSelection } from './render'
+import { createFindBar } from './find'
+import { markMatches, renderRows, showSelection } from './render'
 import { STYLE } from './style'
 
 const PAGE_SIZE = 300
@@ -23,6 +24,7 @@ let workspaceId: string | null = null
 let loaded: Loaded | null = null
 let selected: string | null = null
 let filter: FilterState = SHOW_ALL
+let labels: ReadonlyMap<string, readonly Label[]> = new Map()
 let busy = false
 /** A load asked for while another runs; `reset` (a new filter) wins over `refresh`. */
 let pending: 'refresh' | 'reset' | null = null
@@ -43,7 +45,10 @@ const branchFilter = createBranchFilter(filter, (next) => {
   filter = next
   void load('reset')
 })
-toolbar.append(branchFilter.element, title, refresh)
+const findButton = document.createElement('button')
+findButton.textContent = 'Find'
+findButton.title = 'Find commits (Mod+F or /)'
+toolbar.append(branchFilter.element, title, findButton, refresh)
 
 const status = document.createElement('p')
 status.className = 'status'
@@ -64,7 +69,12 @@ more.hidden = true
 
 const scroller = document.createElement('main')
 scroller.append(table, more)
-document.body.append(toolbar, status, scroller)
+const findBar = createFindBar({
+  commits: () => loaded?.commits ?? [],
+  labels: () => labels,
+  highlight: (hashes, current) => markMatches(body, hashes, current)
+})
+document.body.append(toolbar, findBar.element, status, scroller)
 
 const dateFormat = new Intl.DateTimeFormat(orca.locale, {
   day: 'numeric',
@@ -141,14 +151,12 @@ const detailsActions: DetailsActions = {
 
 function renderHistory(next: Loaded): void {
   loaded = next
+  labels = labelsByHash(filter.remotes ? next.refs : next.refs.filter((r) => r.kind !== 'remote'), next.head)
   title.textContent = `${next.repoPath}${next.head.branch ? ` · ${next.head.branch}` : ''}`
   renderRows(body, {
     commits: next.commits,
     graph: layoutGraph(next.commits),
-    labels: labelsByHash(
-      filter.remotes ? next.refs : next.refs.filter((r) => r.kind !== 'remote'),
-      next.head
-    ),
+    labels,
     headHash: next.head.hash,
     formatDate
   })
@@ -158,6 +166,7 @@ function renderHistory(next: Loaded): void {
   // Keep the selection across reloads while its commit is still shown.
   if (selected !== null && !next.commits.some((c) => c.hash === selected)) selected = null
   renderSelection(false)
+  findBar.refresh()
 }
 
 const requestPage = (id: string, chosen: FilterState) => (skip: number, limit: number) =>
@@ -248,6 +257,7 @@ async function watchForChanges(id: string): Promise<void> {
 // ---- input ----
 
 refresh.addEventListener('click', () => void load('refresh'))
+findButton.addEventListener('click', () => findBar.open())
 more.addEventListener('click', () => void load('more'))
 body.addEventListener('click', (event) => {
   // Clicks inside the details row belong to its own links and buttons.
@@ -257,14 +267,21 @@ body.addEventListener('click', (event) => {
   select(selected === hash ? null : hash)
 })
 document.addEventListener('keydown', (event) => {
+  const typing = (event.target as Element).closest?.('input, textarea') !== null
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'r') {
     event.preventDefault()
     void load('refresh')
+  } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+    event.preventDefault()
+    findBar.open()
+  } else if (event.key === '/' && !typing && !event.metaKey && !event.ctrlKey) {
+    event.preventDefault()
+    findBar.open()
   } else if (event.key === 'Escape' && selected !== null && !branchFilter.isOpen()) {
     select(null)
   } else if (
     (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
-    !(event.target as Element).closest?.('.files, .branch-filter')
+    !(event.target as Element).closest?.('.files, .branch-filter, .find-bar')
   ) {
     // The file list and the branch picker keep their own arrow keys.
     event.preventDefault()
