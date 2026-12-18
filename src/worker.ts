@@ -6,11 +6,8 @@ import { GitError } from './core/git'
 import { readHistory } from './core/history'
 import { openGraph } from './open'
 import { MAX_PAGE, type HistoryRequest, type HistoryResult } from './protocol'
+import { commitDetails, invalid, openFile } from './requests'
 import { locateWorkspace } from './workspace'
-
-function invalid(message: string): Error {
-  return Object.assign(new Error(message), { code: 'invalid_params' })
-}
 
 function checkRequest(input: HistoryRequest): void {
   const { skip, limit, workspaceId } = input
@@ -45,5 +42,7 @@ async function loadHistory(
 
 export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('history.load', (input, { signal }) => loadHistory(orca, input, signal))
+  orca.panels.handle('commit.details', (input, { signal }) => commitDetails(orca, input, signal))
+  orca.panels.handle('file.open', (input) => openFile(orca, input))
   orca.commands.register('lanes.open', () => openGraph(orca))
 }

@@ -1,8 +1,12 @@
 // The view <-> worker contract, declared once: the view and src/worker.ts both read it.
 
+import type { CommitDetails } from './core/details'
 import type { HistoryPage } from './core/history'
 
 export type { Head } from './core/history'
+export type { ChangedFile, CommitDetails } from './core/details'
+
+export type Unavailable = { readonly kind: 'unavailable'; readonly reason: string }
 
 export type HistoryResult =
   | ({
@@ -10,7 +14,7 @@ export type HistoryResult =
       readonly workspaceId: string
       readonly repoPath: string
     } & HistoryPage)
-  | { readonly kind: 'unavailable'; readonly reason: string }
+  | Unavailable
 
 export const MAX_PAGE = 1000
 
@@ -21,9 +25,28 @@ export interface HistoryRequest {
   readonly limit: number
 }
 
+export interface CommitRequest {
+  readonly workspaceId: string
+  readonly hash: string
+}
+
+export type CommitResult = { readonly kind: 'details'; readonly details: CommitDetails } | Unavailable
+
+export interface FileRequest {
+  readonly workspaceId: string
+  /** Path relative to the repository root, as git prints it. */
+  readonly path: string
+}
+
+export type FileResult = { readonly kind: 'opened' } | Unavailable
+
 declare module 'orca' {
   interface PluginRequests {
     /** One page of a workspace's history, newest first, in topological order. */
     'history.load': { input: HistoryRequest; output: HistoryResult }
+    /** A commit's people, times, message and changed files. */
+    'commit.details': { input: CommitRequest; output: CommitResult }
+    /** Opens a file of the workspace in an Orca editor tab. */
+    'file.open': { input: FileRequest; output: FileResult }
   }
 }
