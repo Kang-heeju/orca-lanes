@@ -1,0 +1,14 @@
+{
+  "manifestVersion": 2,
+  "id": "lanes",
+  "name": "Lanes",
+  "version": "0.1.0",
+  "description": "A Git commit graph for Orca that behaves like VS Code Git Graph.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": []
+}
